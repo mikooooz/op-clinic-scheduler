@@ -15,7 +15,9 @@ import {
   CATEGORIES,
   Clinic,
   DAYS,
+  DIDACTICS_SLOT,
   Location,
+  PgyLevel,
   Resident,
   ScheduleGrid,
   SlotId,
@@ -32,6 +34,10 @@ interface ScheduleGridViewProps {
   report: ValidationReport;
   onAssignCell: (residentId: string, slot: SlotId, value: string | null) => void;
   onToggleLock: (residentId: string, slot: SlotId) => void;
+  onSwapCells: (
+    source: { residentId: string; slot: SlotId },
+    target: { residentId: string; slot: SlotId }
+  ) => void;
 }
 
 export const ScheduleGridView: React.FC<ScheduleGridViewProps> = ({
@@ -43,9 +49,18 @@ export const ScheduleGridView: React.FC<ScheduleGridViewProps> = ({
   report,
   onAssignCell,
   onToggleLock,
+  onSwapCells,
 }) => {
   const [editingCell, setEditingCell] = useState<{ residentId: string; slot: SlotId } | null>(null);
   const [showUtilization, setShowUtilization] = useState(false);
+  const [dragSource, setDragSource] = useState<{
+    residentId: string;
+    slot: SlotId;
+    pgyLevel: PgyLevel;
+  } | null>(null);
+  const [dragOverCell, setDragOverCell] = useState<{ residentId: string; slot: SlotId } | null>(
+    null
+  );
 
   const clinicMap = useMemo(() => new Map(clinics.map((c) => [c.id, c])), [clinics]);
   const locationMap = useMemo(() => new Map(locations.map((l) => [l.id, l])), [locations]);
@@ -117,6 +132,18 @@ export const ScheduleGridView: React.FC<ScheduleGridViewProps> = ({
         ? "ring-1 ring-amber-400"
         : "";
 
+    const isDraggable = Boolean(val) && !isLocked && val !== SPECIAL_ASSIGNMENTS.DIDACTICS;
+    const isValidDropTarget =
+      Boolean(dragSource) &&
+      !(dragSource!.residentId === resident.id && dragSource!.slot === slot) &&
+      dragSource!.pgyLevel === resident.pgyLevel &&
+      !isLocked &&
+      !(slot === DIDACTICS_SLOT && val === SPECIAL_ASSIGNMENTS.DIDACTICS);
+    const isDraggingThis =
+      dragSource?.residentId === resident.id && dragSource?.slot === slot;
+    const isOverThis =
+      dragOverCell?.residentId === resident.id && dragOverCell?.slot === slot;
+
     return (
       <td
         key={slot}
@@ -125,10 +152,60 @@ export const ScheduleGridView: React.FC<ScheduleGridViewProps> = ({
         } ${isBlocked ? "bg-rose-50/40" : ""}`}
       >
         <div
+          draggable={isDraggable}
+          onDragStart={(e) => {
+            if (!isDraggable) {
+              e.preventDefault();
+              return;
+            }
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", JSON.stringify({ residentId: resident.id, slot }));
+            setDragSource({ residentId: resident.id, slot, pgyLevel: resident.pgyLevel });
+          }}
+          onDragEnd={() => {
+            setDragSource(null);
+            setDragOverCell(null);
+          }}
+          onDragOver={(e) => {
+            if (!isValidDropTarget) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+            if (!isOverThis) {
+              setDragOverCell({ residentId: resident.id, slot });
+            }
+          }}
+          onDragLeave={() => {
+            if (isOverThis) {
+              setDragOverCell(null);
+            }
+          }}
+          onDrop={(e) => {
+            if (!isValidDropTarget || !dragSource) return;
+            e.preventDefault();
+            onSwapCells(
+              { residentId: dragSource.residentId, slot: dragSource.slot },
+              { residentId: resident.id, slot }
+            );
+            setDragSource(null);
+            setDragOverCell(null);
+          }}
           onClick={() => setEditingCell({ residentId: resident.id, slot })}
-          title={issueInfo?.messages.join("\n") || (isBlocked ? "Blocked slot" : "Click to edit")}
+          title={
+            issueInfo?.messages.join("\n") ||
+            (isBlocked
+              ? "Blocked slot"
+              : isDraggable
+                ? "Click to edit or drag to swap"
+                : "Click to edit")
+          }
           style={bgStyle}
-          className={`group cursor-pointer rounded-md border px-1.5 py-1.5 min-h-[54px] flex flex-col justify-between transition hover:brightness-95 ${badgeClass} ${ringClass}`}
+          className={`group rounded-md border px-1.5 py-1.5 min-h-[54px] flex flex-col justify-between transition hover:brightness-95 ${
+            isDraggable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
+          } ${isDraggingThis ? "opacity-40" : ""} ${
+            isOverThis && isValidDropTarget
+              ? "ring-2 ring-blue-500 bg-blue-50/70 scale-[1.02]"
+              : ringClass
+          } ${badgeClass}`}
         >
           <div className="flex items-start justify-between gap-1">
             <span className="text-[11px] font-semibold leading-tight line-clamp-2">{label}</span>

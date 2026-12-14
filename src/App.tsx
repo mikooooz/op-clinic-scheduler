@@ -17,10 +17,12 @@ import {
   XCircle,
 } from "lucide-react";
 import {
+  DIDACTICS_SLOT,
   DraftSnapshot,
   PersistedAppState,
   ScheduleGrid,
   SlotId,
+  SPECIAL_ASSIGNMENTS,
 } from "./types";
 import {
   downloadJsonFile,
@@ -212,6 +214,35 @@ export function App() {
         return { ...r, locks: nextLocks };
       }),
     }));
+  };
+
+  const handleSwapCells = (
+    source: { residentId: string; slot: SlotId },
+    target: { residentId: string; slot: SlotId }
+  ) => {
+    if (source.residentId === target.residentId && source.slot === target.slot) return;
+    const srcResident = state.residents.find((r) => r.id === source.residentId);
+    const tgtResident = state.residents.find((r) => r.id === target.residentId);
+    if (!srcResident || !tgtResident) return;
+    if (srcResident.pgyLevel !== tgtResident.pgyLevel) return;
+
+    if (srcResident.locks?.[source.slot] !== undefined) return;
+    if (tgtResident.locks?.[target.slot] !== undefined) return;
+
+    const srcVal = state.grid[source.residentId]?.[source.slot] ?? null;
+    const tgtVal = state.grid[target.residentId]?.[target.slot] ?? null;
+    if (srcVal === SPECIAL_ASSIGNMENTS.DIDACTICS) return;
+    if (target.slot === DIDACTICS_SLOT && tgtVal === SPECIAL_ASSIGNMENTS.DIDACTICS) return;
+
+    pushHistory(state);
+    setState((curr) => {
+      const nextGrid = cloneGrid(curr.grid);
+      if (!nextGrid[source.residentId]) nextGrid[source.residentId] = {};
+      if (!nextGrid[target.residentId]) nextGrid[target.residentId] = {};
+      nextGrid[source.residentId][source.slot] = tgtVal;
+      nextGrid[target.residentId][target.slot] = srcVal;
+      return { ...curr, grid: nextGrid };
+    });
   };
 
   const handleSolve = async () => {
@@ -493,6 +524,7 @@ export function App() {
             report={report}
             onAssignCell={handleAssignCell}
             onToggleLock={handleToggleLock}
+            onSwapCells={handleSwapCells}
           />
         )}
 
