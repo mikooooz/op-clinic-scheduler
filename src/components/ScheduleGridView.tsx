@@ -17,13 +17,17 @@ import {
   DAYS,
   DIDACTICS_SLOT,
   Location,
-  PgyLevel,
   Resident,
   ScheduleGrid,
   SlotId,
   SPECIAL_ASSIGNMENTS,
   ValidationReport,
 } from "../types";
+import {
+  DragSourceInfo,
+  DropTargetEvaluation,
+  evaluateDropTarget,
+} from "../validator/evaluateDropTarget";
 
 interface ScheduleGridViewProps {
   locations: Location[];
@@ -53,11 +57,7 @@ export const ScheduleGridView: React.FC<ScheduleGridViewProps> = ({
 }) => {
   const [editingCell, setEditingCell] = useState<{ residentId: string; slot: SlotId } | null>(null);
   const [showUtilization, setShowUtilization] = useState(false);
-  const [dragSource, setDragSource] = useState<{
-    residentId: string;
-    slot: SlotId;
-    pgyLevel: PgyLevel;
-  } | null>(null);
+  const [dragSource, setDragSource] = useState<DragSourceInfo | null>(null);
   const [dragOverCell, setDragOverCell] = useState<{ residentId: string; slot: SlotId } | null>(
     null
   );
@@ -82,6 +82,38 @@ export const ScheduleGridView: React.FC<ScheduleGridViewProps> = ({
     }
     return map;
   }, [report.issues]);
+
+  // Precompute pre-drop compatibility for every eligible same-PGY cell while dragging
+  const dropEvaluations = useMemo(() => {
+    const map = new Map<string, DropTargetEvaluation>();
+    if (!dragSource) return map;
+    for (const r of residents) {
+      if (r.pgyLevel !== dragSource.pgyLevel) continue;
+      for (const s of ALL_SLOTS) {
+        if (r.id === dragSource.residentId && s === dragSource.slotId) continue;
+        if (r.locks?.[s] !== undefined) continue;
+        const currentVal = grid[r.id]?.[s] ?? null;
+        if (s === DIDACTICS_SLOT && currentVal === SPECIAL_ASSIGNMENTS.DIDACTICS) continue;
+        map.set(
+          `${r.id}::${s}`,
+          evaluateDropTarget({
+            dragSource,
+            targetResidentId: r.id,
+            targetSlotId: s,
+            residents,
+            clinics,
+            settings,
+            grid,
+          })
+        );
+      }
+    }
+    return map;
+  }, [dragSource, residents, clinics, settings, grid]);
+
+  const hoveredEvaluation = dragOverCell
+    ? dropEvaluations.get(`${dragOverCell.residentId}::${dragOverCell.slot}`) ?? null
+    : null;
 
   const renderCellContent = (resident: Resident, slot: SlotId) => {
     const val = grid[resident.id]?.[slot] ?? null;
@@ -135,14 +167,36 @@ export const ScheduleGridView: React.FC<ScheduleGridViewProps> = ({
     const isDraggable = Boolean(val) && !isLocked && val !== SPECIAL_ASSIGNMENTS.DIDACTICS;
     const isValidDropTarget =
       Boolean(dragSource) &&
-      !(dragSource!.residentId === resident.id && dragSource!.slot === slot) &&
+      !(dragSource!.residentId === resident.id && dragSource!.slotId === slot) &&
       dragSource!.pgyLevel === resident.pgyLevel &&
       !isLocked &&
       !(slot === DIDACTICS_SLOT && val === SPECIAL_ASSIGNMENTS.DIDACTICS);
     const isDraggingThis =
-      dragSource?.residentId === resident.id && dragSource?.slot === slot;
+      dragSource?.residentId === resident.id && dragSource?.slotId === slot;
     const isOverThis =
       dragOverCell?.residentId === resident.id && dragOverCell?.slot === slot;
+    const dropEval = dropEvaluations.get(`${resident.id}::${slot}`);
+
+    let dragStateClass = ringClass;
+    if (dragSource) {
+      if (isDraggingThis) {
+        dragStateClass = "opacity-40 ring-2 ring-slate-400";
+      } else if (!isValidDropTarget) {
+        dragStateClass = "opacity-40";
+      } else if (dropEval?.status === "valid") {
+        dragStateClass = isOverThis
+          ? "ring-2 ring-emerald-600 bg-emerald-50/80 scale-[1.02]"
+          : "ring-2 ring-emerald-400/80 bg-emerald-50/40";
+      } else if (dropEval?.status === "warning") {
+        dragStateClass = isOverThis
+          ? "ring-2 ring-amber-500 bg-amber-50/80 scale-[1.02]"
+          : "ring-2 ring-amber-400/80 bg-amber-50/40";
+      } else if (dropEval?.status === "violation") {
+        dragStateClass = isOverThis
+          ? "ring-2 ring-red-500 border-dashed border-red-400 bg-red-50/60 scale-[1.02]"
+          : "border-dashed border-red-300 bg-red-50/25 opacity-80";
+      }
+    }
 
     return (
       <td
@@ -154,13 +208,18 @@ export const ScheduleGridView: React.FC<ScheduleGridViewProps> = ({
         <div
           draggable={isDraggable}
           onDragStart={(e) => {
-            if (!isDraggable) {
+            if (!isDraggable || !val) {
               e.preventDefault();
               return;
             }
             e.dataTransfer.effectAllowed = "move";
             e.dataTransfer.setData("text/plain", JSON.stringify({ residentId: resident.id, slot }));
-            setDragSource({ residentId: resident.id, slot, pgyLevel: resident.pgyLevel });
+            setDragSource({
+              residentId: resident.id,
+              slotId: slot,
+              assignmentId: val,
+              pgyLevel: resident.pgyLevel,
+            });
           }}
           onDragEnd={() => {
             setDragSource(null);
@@ -183,7 +242,7 @@ export const ScheduleGridView: React.FC<ScheduleGridViewProps> = ({
             if (!isValidDropTarget || !dragSource) return;
             e.preventDefault();
             onSwapCells(
-              { residentId: dragSource.residentId, slot: dragSource.slot },
+              { residentId: dragSource.residentId, slot: dragSource.slotId },
               { residentId: resident.id, slot }
             );
             setDragSource(null);
@@ -201,11 +260,7 @@ export const ScheduleGridView: React.FC<ScheduleGridViewProps> = ({
           style={bgStyle}
           className={`group rounded-md border px-1.5 py-1.5 min-h-[54px] flex flex-col justify-between transition hover:brightness-95 ${
             isDraggable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
-          } ${isDraggingThis ? "opacity-40" : ""} ${
-            isOverThis && isValidDropTarget
-              ? "ring-2 ring-blue-500 bg-blue-50/70 scale-[1.02]"
-              : ringClass
-          } ${badgeClass}`}
+          } ${dragStateClass} ${badgeClass}`}
         >
           <div className="flex items-start justify-between gap-1">
             <span className="text-[11px] font-semibold leading-tight line-clamp-2">{label}</span>
@@ -417,6 +472,62 @@ export const ScheduleGridView: React.FC<ScheduleGridViewProps> = ({
           {showUtilization ? "Hide" : "Show"} Clinic Capacity Matrix
         </button>
       </div>
+
+      {/* Live Drag Compatibility Status Bar */}
+      {dragSource && (
+        <div
+          className={`px-3.5 py-2 rounded-xl border text-xs font-medium flex items-center justify-between gap-3 ${
+            hoveredEvaluation?.status === "violation"
+              ? "bg-red-50 border-red-200 text-red-800"
+              : hoveredEvaluation?.status === "warning"
+                ? "bg-amber-50 border-amber-200 text-amber-800"
+                : hoveredEvaluation?.status === "valid"
+                  ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                  : "bg-slate-100 border-slate-200 text-slate-700"
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {hoveredEvaluation?.status === "violation" ? (
+              <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
+            ) : hoveredEvaluation?.status === "warning" ? (
+              <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+            )}
+            <span className="truncate">
+              {dragOverCell && hoveredEvaluation ? (
+                <>
+                  <strong>{dragOverCell.slot.replace("_", " ")}</strong> —{" "}
+                  {hoveredEvaluation.reasons.join(", ")}
+                </>
+              ) : (
+                <>
+                  Dragging{" "}
+                  <strong>
+                    {clinicMap.get(dragSource.assignmentId)?.name ?? dragSource.assignmentId}
+                  </strong>{" "}
+                  ({dragSource.slotId.replace("_", " ")}) — hover an unlocked PGY-
+                  {dragSource.pgyLevel} cell to inspect compatibility
+                </>
+              )}
+            </span>
+          </div>
+          <div className="hidden sm:flex items-center gap-3 text-[11px] shrink-0 opacity-85">
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2.5 h-2.5 rounded-sm bg-emerald-400/70 border border-emerald-500" />
+              Valid
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2.5 h-2.5 rounded-sm bg-amber-400/70 border border-amber-500" />
+              Warning
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2.5 h-2.5 rounded-sm bg-red-200 border border-dashed border-red-400" />
+              Violation
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* PGY-3 and PGY-4 Grids */}
       {renderSection("PGY-3 Outpatient Grid", "Auto-Solved", pgy3Residents)}
