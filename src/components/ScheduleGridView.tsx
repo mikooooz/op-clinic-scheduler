@@ -375,6 +375,14 @@ export const ScheduleGridView: React.FC<ScheduleGridViewProps> = ({
                               {cat[0].toUpperCase()}:{m?.categoryCounts[cat] ?? 0}
                             </span>
                           ))}
+                          {resident.adminSlots === 2 && (
+                            <span
+                              className="text-[9px] px-1 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-medium"
+                              title="Designated for 2 ADMIN half-days (7 clinical slots)"
+                            >
+                              2 Admin
+                            </span>
+                          )}
                         </div>
                       )}
                     </td>

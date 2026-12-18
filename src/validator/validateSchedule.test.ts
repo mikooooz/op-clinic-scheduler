@@ -184,4 +184,45 @@ describe("validateSchedule", () => {
     expect(report.residentMetrics[updatedR3.id].gotTop3).toBe(false);
     expect(report.totalObjectiveScore).toBe(-fixture.settings.weights.fairnessFloorPenalty);
   });
+
+  it("requires exactly 2 ADMIN half-days for designated residents (adminSlots: 2) and 1 for standard residents", () => {
+    const fixture = makeValidSingleResidentFixture();
+    const designatedResident = { ...fixture.r3, adminSlots: 2 as const };
+
+    // Designated resident with only 1 ADMIN -> ADMIN_COUNT error (expected 2)
+    const oneAdminReport = validateSchedule({
+      ...fixture,
+      residents: [designatedResident, fixture.r4],
+    });
+    const oneAdminIssue = oneAdminReport.issues.find((i) => i.code === "ADMIN_COUNT");
+    expect(oneAdminIssue).toBeDefined();
+    expect(oneAdminIssue?.message).toContain("expected 2");
+
+    // Give resident 2 ADMIN half-days (Thu_PM and Fri_PM); clinical slots = 7 (meets 6..11 quotas)
+    fixture.grid[fixture.r3.id].Fri_PM = "ADMIN";
+
+    // Standard resident (adminSlots unset) with 2 ADMIN -> ADMIN_COUNT error (expected 1)
+    const stdReport = validateSchedule(fixture);
+    expect(stdReport.issues.some((i) => i.code === "ADMIN_COUNT")).toBe(true);
+
+    // Designated resident (adminSlots: 2) with 2 ADMIN -> valid
+    const twoAdminReport = validateSchedule({
+      ...fixture,
+      residents: [designatedResident, fixture.r4],
+    });
+    expect(twoAdminReport.issues.some((i) => i.code === "ADMIN_COUNT")).toBe(false);
+    expect(twoAdminReport.isValid).toBe(true);
+    expect(twoAdminReport.residentMetrics[designatedResident.id].adminSlots).toBe(2);
+    expect(twoAdminReport.residentMetrics[designatedResident.id].clinicalSlots).toBe(7);
+
+    // 3 ADMIN half-days -> flagged as ADMIN_COUNT even for designated resident
+    fixture.grid[fixture.r3.id].Fri_AM = "ADMIN";
+    const threeAdminReport = validateSchedule({
+      ...fixture,
+      residents: [designatedResident, fixture.r4],
+    });
+    const threeAdminIssue = threeAdminReport.issues.find((i) => i.code === "ADMIN_COUNT");
+    expect(threeAdminIssue).toBeDefined();
+    expect(threeAdminIssue?.message).toContain("expected 2");
+  });
 });

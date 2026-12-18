@@ -40,6 +40,10 @@ export function normalizeState(raw: unknown): PersistedAppState {
       excludedLocationIds: Array.isArray(r.excludedLocationIds) ? r.excludedLocationIds : [],
       excludedClinicIds: Array.isArray(r.excludedClinicIds) ? r.excludedClinicIds : [],
       blockedSlots: Array.isArray(r.blockedSlots) ? r.blockedSlots : [],
+      adminSlots:
+        r.adminSlots === 2 || (r as { maxAdminSlots?: number }).maxAdminSlots === 2
+          ? 2
+          : undefined,
       locks: r.locks && typeof r.locks === "object" ? r.locks : {},
     })),
     settings: {

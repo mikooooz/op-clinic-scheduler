@@ -243,4 +243,70 @@ describe("MILP Solver (HiGHS)", () => {
       therapy: 2,
     });
   });
+
+  it("assigns exactly 2 ADMIN half-days for designated residents (adminSlots: 2) and 1 for standard residents", () => {
+    const seed = createSeedState();
+    const r0Blocked = {
+      ...seed.residents[0],
+      blockedSlots: ["Mon_AM" as const, "Fri_PM" as const],
+    };
+    const r1Standard = { ...seed.residents[1] };
+
+    // Without adminSlots: 2 -> Infeasible (2 blocked slots exceed 1 ADMIN)
+    const infeasibleResult = solveWithHighs(highs, {
+      locations: seed.locations,
+      clinics: seed.clinics,
+      residents: [r0Blocked, r1Standard],
+      settings: seed.settings,
+    });
+    expect(infeasibleResult.status).toBe("Infeasible");
+    expect(infeasibleResult.diagnostics?.some((d) => d.category === "blocked_slot")).toBe(true);
+
+    // Designate r0 with adminSlots: 2 (even with 0 blocked slots!) -> gets exactly 2 ADMIN (7 clinical), r1 stays at 1 ADMIN (8 clinical)
+    const r0Designated = { ...seed.residents[0], blockedSlots: [], adminSlots: 2 as const };
+    const feasibleResult = solveWithHighs(highs, {
+      locations: seed.locations,
+      clinics: seed.clinics,
+      residents: [r0Designated, r1Standard],
+      settings: seed.settings,
+    });
+    expect(feasibleResult.status).toBe("Optimal");
+
+    const report = validateSchedule({
+      locations: seed.locations,
+      clinics: seed.clinics,
+      residents: [r0Designated, r1Standard],
+      settings: seed.settings,
+      grid: feasibleResult.grid!,
+    });
+    expect(report.isValid).toBe(true);
+    expect(report.residentMetrics[r0Designated.id].adminSlots).toBe(2);
+    expect(report.residentMetrics[r0Designated.id].clinicalSlots).toBe(7);
+    expect(report.residentMetrics[r1Standard.id].adminSlots).toBe(1);
+    expect(report.residentMetrics[r1Standard.id].clinicalSlots).toBe(8);
+    expect(feasibleResult.objectiveValue).toBeCloseTo(report.totalObjectiveScore, 3);
+  });
+
+  it("allows clinics to be left completely unfilled while filling every resident schedule", () => {
+    const seed = createSeedState();
+    // Single PGY-3 resident with full seed clinics -> most clinics/seats remain unfilled
+    const singleResident = [seed.residents[0]];
+    const result = solveWithHighs(highs, {
+      locations: seed.locations,
+      clinics: seed.clinics,
+      residents: singleResident,
+      settings: seed.settings,
+    });
+
+    expect(result.status).toBe("Optimal");
+    const report = validateSchedule({
+      locations: seed.locations,
+      clinics: seed.clinics,
+      residents: singleResident,
+      settings: seed.settings,
+      grid: result.grid!,
+    });
+    expect(report.isValid).toBe(true);
+    expect(report.residentMetrics[singleResident[0].id].clinicalSlots).toBe(8);
+  });
 });

@@ -17,11 +17,13 @@ import {
   XCircle,
 } from "lucide-react";
 import {
+  DiagnosticActionTab,
   DIDACTICS_SLOT,
   DraftSnapshot,
   PersistedAppState,
   ScheduleGrid,
   SlotId,
+  SolverDiagnostic,
   SPECIAL_ASSIGNMENTS,
 } from "./types";
 import {
@@ -40,6 +42,7 @@ import { ResidentsView } from "./components/ResidentsView";
 import { ClinicsLocationsView } from "./components/ClinicsLocationsView";
 import { SettingsView } from "./components/SettingsView";
 import { SnapshotsDrawer } from "./components/SnapshotsDrawer";
+import { SolverDiagnosticsPanel } from "./components/SolverDiagnosticsPanel";
 
 type TabId = "grid" | "residents" | "clinics" | "settings";
 
@@ -80,6 +83,11 @@ export function App() {
     type: "success" | "error" | "info";
     text: string;
   } | null>(null);
+  const [infeasibilityReport, setInfeasibilityReport] = useState<{
+    message: string;
+    diagnostics: SolverDiagnostic[];
+  } | null>(null);
+  const [focusResidentId, setFocusResidentId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -248,7 +256,9 @@ export function App() {
   const handleSolve = async () => {
     setSolving(true);
     setStatusBanner(null);
+    setInfeasibilityReport(null);
     const result = await solveScheduleInWorker({
+      locations: state.locations,
       clinics: state.clinics,
       residents: state.residents,
       settings: state.settings,
@@ -263,6 +273,13 @@ export function App() {
         type: "success",
         text: `Solved optimally in ${result.solveTimeMs} ms (Objective: ${result.objectiveValue}).`,
       });
+    } else if (result.status === "Infeasible") {
+      setInfeasibilityReport({
+        message:
+          result.message ??
+          "No feasible PGY-3 schedule exists under the current capacities, quotas, locks, exclusions, and same-day pairs.",
+        diagnostics: result.diagnostics ?? [],
+      });
     } else {
       setStatusBanner({
         type: "error",
@@ -274,7 +291,15 @@ export function App() {
   const handleCancelSolve = () => {
     terminateSolverWorker();
     setSolving(false);
+    setInfeasibilityReport(null);
     setStatusBanner({ type: "info", text: "Solver cancelled." });
+  };
+
+  const handleNavigateFromDiagnostic = (tab: DiagnosticActionTab, residentId?: string) => {
+    if (tab === "residents" && residentId) {
+      setFocusResidentId(residentId);
+    }
+    setActiveTab(tab);
   };
 
   const handleSaveSnapshot = (name: string) => {
@@ -317,6 +342,7 @@ export function App() {
         const parsed = normalizeState(JSON.parse(String(reader.result)));
         setPast([]);
         setFuture([]);
+        setInfeasibilityReport(null);
         setState(parsed);
         setStatusBanner({ type: "success", text: `Imported backup "${file.name}".` });
       } catch (err) {
@@ -334,11 +360,13 @@ export function App() {
     if (confirmAction === "clear") {
       setPast([]);
       setFuture([]);
+      setInfeasibilityReport(null);
       setState(createEmptyState());
       setStatusBanner({ type: "info", text: "All data cleared." });
     } else if (confirmAction === "demo") {
       setPast([]);
       setFuture([]);
+      setInfeasibilityReport(null);
       setState(createSeedState());
       setStatusBanner({ type: "info", text: "Reset to default residency demo data." });
     }
@@ -493,6 +521,17 @@ export function App() {
 
       {/* Main Content */}
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 py-5 space-y-4">
+        {infeasibilityReport && (
+          <SolverDiagnosticsPanel
+            message={infeasibilityReport.message}
+            diagnostics={infeasibilityReport.diagnostics}
+            solving={solving}
+            onRetrySolve={handleSolve}
+            onDismiss={() => setInfeasibilityReport(null)}
+            onNavigate={handleNavigateFromDiagnostic}
+          />
+        )}
+
         {statusBanner && (
           <div
             className={`px-4 py-2.5 rounded-xl border text-xs font-medium flex items-center justify-between ${
@@ -534,6 +573,7 @@ export function App() {
             clinics={state.clinics}
             locations={state.locations}
             settings={state.settings}
+            focusResidentId={focusResidentId}
             onChangeResidents={(residents) => setState((curr) => ({ ...curr, residents }))}
           />
         )}

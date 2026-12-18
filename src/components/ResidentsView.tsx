@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -28,6 +28,7 @@ interface ResidentsViewProps {
   clinics: Clinic[];
   locations: Location[];
   settings: AppSettings;
+  focusResidentId?: string | null;
   onChangeResidents: (next: Resident[]) => void;
 }
 
@@ -36,10 +37,17 @@ export const ResidentsView: React.FC<ResidentsViewProps> = ({
   clinics,
   locations,
   settings,
+  focusResidentId,
   onChangeResidents,
 }) => {
-  const [selectedId, setSelectedId] = useState<string>(residents[0]?.id ?? "");
+  const [selectedId, setSelectedId] = useState<string>(focusResidentId ?? residents[0]?.id ?? "");
   const [importOpen, setImportOpen] = useState(false);
+
+  useEffect(() => {
+    if (focusResidentId && residents.some((r) => r.id === focusResidentId)) {
+      setSelectedId(focusResidentId);
+    }
+  }, [focusResidentId, residents]);
 
   const selected = useMemo(
     () => residents.find((r) => r.id === selectedId) ?? residents[0] ?? null,
@@ -193,6 +201,7 @@ export const ResidentsView: React.FC<ResidentsViewProps> = ({
                 <div className="text-[11px] text-slate-500">
                   PGY-{res.pgyLevel}
                   {res.pgyLevel === 3 && ` • ${res.rankings.length} ranked`}
+                  {res.pgyLevel === 3 && res.adminSlots === 2 && " • 2 admin"}
                   {res.blockedSlots.length > 0 && ` • ${res.blockedSlots.length} blocked`}
                 </div>
               </div>
@@ -411,6 +420,46 @@ export const ResidentsView: React.FC<ResidentsViewProps> = ({
                         </label>
                       ))}
                     </div>
+                  </div>
+                </div>
+
+                {/* Admin Half-Days */}
+                <div className="p-3 rounded-lg border border-slate-200 bg-slate-50/50 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-800">
+                      Admin Half-Days
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      Standard PGY-3 residents have 1 ADMIN half-day (8 clinical). Designated residents have 2 ADMIN half-days (7 clinical).
+                    </p>
+                  </div>
+                  <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateResident(selected.id, (r) => ({ ...r, adminSlots: undefined }))
+                      }
+                      className={`px-2.5 py-1 rounded-md font-medium transition ${
+                        selected.adminSlots !== 2
+                          ? "bg-slate-900 text-white"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      1 (Standard)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateResident(selected.id, (r) => ({ ...r, adminSlots: 2 }))
+                      }
+                      className={`px-2.5 py-1 rounded-md font-medium transition ${
+                        selected.adminSlots === 2
+                          ? "bg-blue-600 text-white"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      2 (Designated)
+                    </button>
                   </div>
                 </div>
 

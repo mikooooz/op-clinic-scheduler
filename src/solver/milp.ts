@@ -5,14 +5,18 @@ import {
   Clinic,
   DAYS,
   DIDACTICS_SLOT,
+  getResidentAdminTarget,
+  Location,
   Resident,
   ScheduleGrid,
   SlotId,
   SolveResult,
   SPECIAL_ASSIGNMENTS,
 } from "../types";
+import { diagnoseInfeasibility } from "./diagnoseInfeasibility";
 
 export interface SolveInput {
+  locations?: Location[];
   clinics: Clinic[];
   residents: Resident[];
   settings: AppSettings;
@@ -170,11 +174,8 @@ export function buildScheduleLp(input: SolveInput): BuiltLp {
       }
     }
 
-    // Hard constraint: ADMIN count = max(1, lockedAdminCount)
-    const lockedAdminCount = Object.values(resident.locks ?? {}).filter(
-      (v) => v === SPECIAL_ASSIGNMENTS.ADMIN
-    ).length;
-    const targetAdmin = Math.max(1, lockedAdminCount);
+    // Hard constraint: exact ADMIN count (1 for standard, 2 for designated residents)
+    const targetAdmin = getResidentAdminTarget(resident);
     const adminVars: Array<{ coeff: number; varName: string }> = [];
     for (const slot of ALL_SLOTS) {
       const v = slotMap[slot].get(SPECIAL_ASSIGNMENTS.ADMIN);
@@ -462,13 +463,20 @@ export function solveWithHighs(highs: HighsInstance, input: SolveInput): SolveRe
     const solveTimeMs = Math.round(performance.now() - start);
 
     if (solution.Status !== "Optimal") {
+      if (solution.Status === "Infeasible") {
+        const diagnostics = diagnoseInfeasibility(highs, input);
+        return {
+          status: "Infeasible",
+          solveTimeMs: Math.round(performance.now() - start),
+          message:
+            "No feasible PGY-3 schedule exists under the current capacities, quotas, locks, exclusions, and same-day pairs.",
+          diagnostics,
+        };
+      }
       return {
-        status: solution.Status === "Infeasible" ? "Infeasible" : "Error",
+        status: "Error",
         solveTimeMs,
-        message:
-          solution.Status === "Infeasible"
-            ? "No feasible PGY-3 schedule exists under the current capacities, quotas, locks, exclusions, and same-day pairs."
-            : `Solver exited with status: ${solution.Status}`,
+        message: `Solver exited with status: ${solution.Status}`,
       };
     }
 

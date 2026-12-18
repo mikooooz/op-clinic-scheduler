@@ -76,8 +76,18 @@ export interface Resident {
   blockedSlots: SlotId[];
   notes?: string;     // Free-text survey comments or edge-case reminders
   quotaOverride?: Partial<CategoryQuotas>; // Optional per-resident quota override
+  /** Fixed ADMIN half-days for this PGY-3 resident (1 = standard / 8 clinical, 2 = designated / 7 clinical). Defaults to 1. */
+  adminSlots?: 1 | 2;
   // Manual pins preserved during "Re-solve Unlocked":
   locks: Partial<Record<SlotId, string>>; // clinicId | "ADMIN" | "DIDACTICS"
+}
+
+export function getResidentAdminTarget(resident: Resident): number {
+  const lockedAdminCount = Object.values(resident.locks ?? {}).filter(
+    (v) => v === SPECIAL_ASSIGNMENTS.ADMIN
+  ).length;
+  const configured = resident.adminSlots === 2 ? 2 : 1;
+  return Math.max(configured, lockedAdminCount);
 }
 
 export interface SolverWeights {
@@ -166,10 +176,35 @@ export interface ValidationReport {
   clinicUsage: Record<string, Partial<Record<SlotId, number>>>;
 }
 
+export type DiagnosticCategory =
+  | "capacity"
+  | "quota"
+  | "lock"
+  | "blocked_slot"
+  | "exclusion"
+  | "same_day_pair"
+  | "conflict";
+
+export type DiagnosticActionTab = "grid" | "residents" | "clinics" | "settings";
+
+export interface SolverDiagnostic {
+  id: string;
+  category: DiagnosticCategory;
+  severity: "blocker" | "suggestion";
+  title: string;
+  detail: string;
+  actionTab?: DiagnosticActionTab;
+  actionLabel?: string;
+  residentId?: string;
+  clinicId?: string;
+  slot?: SlotId;
+}
+
 export interface SolveResult {
   status: "Optimal" | "Infeasible" | "Error";
   grid?: ScheduleGrid;
   objectiveValue?: number;
   solveTimeMs: number;
   message?: string;
+  diagnostics?: SolverDiagnostic[];
 }

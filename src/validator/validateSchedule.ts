@@ -7,6 +7,7 @@ import {
   Day,
   DAYS,
   DIDACTICS_SLOT,
+  getResidentAdminTarget,
   Location,
   Resident,
   ResidentMetrics,
@@ -205,10 +206,7 @@ export function validateSchedule(input: ValidateInput): ValidationReport {
         });
       }
 
-      const lockedAdminCount = Object.values(resident.locks ?? {}).filter(
-        (v) => v === SPECIAL_ASSIGNMENTS.ADMIN
-      ).length;
-      const expectedAdmin = Math.max(1, lockedAdminCount);
+      const expectedAdmin = getResidentAdminTarget(resident);
       if (adminSlots !== expectedAdmin) {
         pushIssue({
           severity: "error",
